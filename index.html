@@ -1,0 +1,518 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BrowserForge 3D Studio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1019;color:#e9efff;font:13px Arial;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{background:#202d40;border:1px solid #394b64;padding:7px 10px;border-radius:6px;cursor:pointer}
+button:hover{border-color:#78aaff}
+header{height:48px;background:#111a28;border-bottom:1px solid #29364a;display:flex;align-items:center;padding:8px;gap:8px}
+.brand{font-size:15px;font-weight:bold;margin-right:10px}
+.brand span{color:#76aaff}
+.spacer{flex:1}
+#status{font-size:11px;color:#9eabc0}
+main{height:calc(100vh - 48px);display:grid;grid-template-columns:190px 1fr 230px;grid-template-rows:1fr 120px}
+aside{background:#121a27;overflow:auto;padding:12px}
+.left{grid-row:1/3;border-right:1px solid #29364a}
+.right{border-left:1px solid #29364a}
+.viewport{position:relative;min-width:0;min-height:0;background:#101927}
+.viewport canvas{display:block}
+.bottom{grid-column:2/4;border-top:1px solid #29364a;display:flex;gap:20px;padding:12px;overflow:auto}
+h3{font-size:11px;color:#9eabc0;text-transform:uppercase;letter-spacing:1px}
+button{margin:2px}
+.item{padding:8px;border-radius:5px;cursor:pointer}
+.item:hover,.item.active{background:#263b59}
+.field{margin:12px 0}
+.field label{display:block;color:#aab8cc;margin-bottom:5px}
+.field input{width:100%;background:#0b111c;border:1px solid #34445c;padding:7px;border-radius:5px}
+.xyz{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.xyz input{width:100%;min-width:0}
+.overlay{position:absolute;top:10px;left:10px;background:#111b2bd9;padding:7px;border-radius:5px;color:#b9c9df;pointer-events:none}
+#playInfo{position:absolute;top:10px;right:10px;background:#17613f;padding:8px;display:none;border-radius:5px}
+#log{color:#a6b6ca;font:11px monospace;min-width:180px}
+#log div{margin:5px}
+#help{color:#95a5ba}
+@media(max-width:700px){
+ body{overflow:auto}
+ main{height:auto;min-height:calc(100vh - 48px);grid-template-columns:125px 1fr;grid-template-rows:65vh auto auto}
+ .left{grid-row:1/4}
+ .right{grid-column:2;border-left:0;border-top:1px solid #29364a}
+ .bottom{grid-column:2;flex-wrap:wrap}
+ header{gap:3px}header button{padding:5px;font-size:11px}
+}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+</head>
+<body>
+<header>
+ <div class="brand">BROWSER<span>FORGE</span></div>
+ <span id="status">FREE 3D GAME STUDIO</span>
+ <div class="spacer"></div>
+ <button id="save">Save</button>
+ <button id="export">Export</button>
+ <button id="import">Import</button>
+ <input id="file" type="file" accept=".json" hidden>
+ <button id="play" style="background:#2865bb">▶ Play</button>
+</header>
+
+<main>
+<aside class="left">
+ <h3>Scene hierarchy</h3>
+ <button id="cube">＋ Cube</button>
+ <button id="sphere">＋ Sphere</button>
+ <button id="ground">＋ Ground</button>
+ <button id="tree">＋ Tree</button>
+ <button id="car">＋ Car</button>
+ <button id="light">＋ Light</button>
+ <div id="objects"></div>
+ <hr style="border-color:#29364a">
+ <button id="reset">Reset scene</button>
+</aside>
+
+<div class="viewport" id="viewport">
+ <div class="overlay">SCENE VIEW · Drag to orbit · Scroll to zoom</div>
+ <div id="playInfo">PLAY MODE · WASD / arrows · Space</div>
+</div>
+
+<aside class="right">
+ <h3>Inspector</h3>
+ <div id="inspector" style="color:#9eabc0">Select an object.</div>
+ <hr style="border-color:#29364a">
+ <h3>Project</h3>
+ <p>BrowserForge starter project.</p>
+ <p style="color:#91a2b9">Changes are saved in your browser or exported as JSON.</p>
+</aside>
+
+<section class="bottom">
+ <div>
+  <h3>Quick create</h3>
+  <button onclick="addObject('cube')">Cube</button>
+  <button onclick="addObject('sphere')">Sphere</button>
+  <button onclick="addObject('tree')">Tree</button>
+  <button onclick="addObject('car')">Car</button>
+  <button onclick="addObject('light')">Light</button>
+  <p id="help">Create objects and select them to edit.</p>
+ </div>
+ <div id="log"><div>BrowserForge initialized.</div></div>
+</section>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+
+const $=id=>document.getElementById(id);
+const viewport=$('viewport');
+let scene,camera,renderer;
+let objects=[],selected=null,playing=false;
+let keys={};
+let player=null;
+let orbit={down:false,x:0,y:0,theta:.7,phi:1.05,r:12};
+
+function log(message){
+ const d=document.createElement('div');
+ d.textContent='› '+message;
+ $('log').prepend(d);
+}
+
+function material(color='#6da5ef'){
+ return new THREE.MeshStandardMaterial({
+  color,roughness:.8
+ });
+}
+
+function addObject(kind,options={}){
+ let obj;
+ const m=material(options.color);
+
+ if(kind==='cube'){
+  obj=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),m);
+ }
+ else if(kind==='sphere'){
+  obj=new THREE.Mesh(new THREE.SphereGeometry(.6,16,12),m);
+ }
+ else if(kind==='ground'){
+  obj=new THREE.Mesh(new THREE.BoxGeometry(1,.2,1),material('#40536b'));
+ }
+ else if(kind==='tree'){
+  obj=new THREE.Group();
+  const trunk=new THREE.Mesh(
+   new THREE.CylinderGeometry(.13,.17,1,7),
+   material('#80583b')
+  );
+  trunk.position.y=.5;
+  const leaves=new THREE.Mesh(
+   new THREE.ConeGeometry(.75,1.8,8),
+   material('#32845a')
+  );
+  leaves.position.y=1.8;
+  obj.add(trunk,leaves);
+ }
+ else if(kind==='car'){
+  obj=new THREE.Group();
+  const body=new THREE.Mesh(
+   new THREE.BoxGeometry(1.8,.55,3),
+   material('#d64e56')
+  );
+  body.position.y=.65;
+  const cabin=new THREE.Mesh(
+   new THREE.BoxGeometry(1.2,.55,1.4),
+   material('#7ab8df')
+  );
+  cabin.position.set(0,1.15,-.1);
+  obj.add(body,cabin);
+  for(const x of [-.75,.75]){
+   for(const z of [-1,1]){
+    const wheel=new THREE.Mesh(
+     new THREE.CylinderGeometry(.25,.25,.16,12),
+     material('#171b22')
+    );
+    wheel.rotation.z=Math.PI/2;
+    wheel.position.set(x,.35,z);
+    obj.add(wheel);
+   }
+  }
+ }
+ else if(kind==='light'){
+  obj=new THREE.PointLight(0xffdfaa,30,20);
+  obj.position.y=3;
+  const bulb=new THREE.Mesh(
+   new THREE.SphereGeometry(.15,8,8),
+   new THREE.MeshBasicMaterial({color:0xffdfaa})
+  );
+  obj.add(bulb);
+ }
+ else return;
+
+ obj.name=options.name||kind[0].toUpperCase()+kind.slice(1);
+ if(options.position) obj.position.fromArray(options.position);
+ else if(kind==='ground') obj.position.y=-.12;
+ else if(kind!=='light') obj.position.y=kind==='tree'?0:.7;
+
+ if(options.scale) obj.scale.fromArray(options.scale);
+ if(options.rotation) obj.rotation.fromArray(options.rotation);
+
+ obj.userData.kind=kind;
+ scene.add(obj);
+ objects.push(obj);
+ selectObject(obj);
+ refreshObjects();
+ log('Created '+obj.name);
+ return obj;
+}
+
+function refreshObjects(){
+ const root=$('objects');
+ root.innerHTML='';
+ objects.forEach(obj=>{
+  const d=document.createElement('div');
+  d.className='item'+(obj===selected?' active':'');
+  d.textContent='◈ '+obj.name;
+  d.onclick=()=>selectObject(obj);
+  root.append(d);
+ });
+}
+
+function selectObject(obj){
+ selected=obj;
+ refreshObjects();
+ renderInspector();
+}
+
+function vectorEditor(label,vector,callback){
+ const wrap=document.createElement('div');
+ wrap.className='field';
+ const title=document.createElement('label');
+ title.textContent=label;
+ const xyz=document.createElement('div');
+ xyz.className='xyz';
+
+ for(let i=0;i<3;i++){
+  const input=document.createElement('input');
+  input.type='number';
+  input.step='.1';
+  input.value=vector[i].toFixed(2);
+  input.onchange=()=>{
+   const next=[...vector];
+   next[i]=Number(input.value);
+   callback(next);
+  };
+  xyz.append(input);
+ }
+ wrap.append(title,xyz);
+ return wrap;
+}
+
+function renderInspector(){
+ const panel=$('inspector');
+ panel.innerHTML='';
+ if(!selected){
+  panel.textContent='Select an object.';
+  return;
+ }
+
+ function textField(label,value,callback){
+  const wrap=document.createElement('div');
+  wrap.className='field';
+  const l=document.createElement('label');
+  l.textContent=label;
+  const input=document.createElement('input');
+  input.value=value;
+  input.onchange=()=>callback(input.value);
+  wrap.append(l,input);
+  return wrap;
+ }
+
+ panel.append(textField('Name',selected.name,value=>{
+  selected.name=value;
+  refreshObjects();
+ }));
+
+ panel.append(vectorEditor('Position',
+  selected.position.toArray(),v=>selected.position.fromArray(v)));
+
+ panel.append(vectorEditor('Rotation',
+  selected.rotation.toArray().slice(0,3),v=>selected.rotation.set(...v)));
+
+ panel.append(vectorEditor('Scale',
+  selected.scale.toArray(),v=>selected.scale.fromArray(v)));
+
+ if(selected.material?.color){
+  const wrap=document.createElement('div');
+  wrap.className='field';
+  const label=document.createElement('label');
+  label.textContent='Material colour';
+  const input=document.createElement('input');
+  input.type='color';
+  input.value='#'+selected.material.color.getHexString();
+  input.oninput=()=>selected.material.color.set(input.value);
+  wrap.append(label,input);
+  panel.append(wrap);
+ }
+
+ const del=document.createElement('button');
+ del.textContent='Delete object';
+ del.onclick=()=>{
+  scene.remove(selected);
+  objects=objects.filter(o=>o!==selected);
+  selected=null;
+  refreshObjects();
+  renderInspector();
+  log('Object deleted');
+ };
+ panel.append(del);
+}
+
+function saveProject(){
+ localStorage.setItem('browserforge-project',JSON.stringify(exportData()));
+ log('Project saved in this browser.');
+}
+
+function exportData(){
+ return {
+  format:'BrowserForge',
+  version:1,
+  objects:objects.map(o=>({
+   name:o.name,
+   kind:o.userData.kind,
+   position:o.position.toArray(),
+   rotation:o.rotation.toArray(),
+   scale:o.scale.toArray(),
+   color:o.material?.color?
+    '#'+o.material.color.getHexString():undefined
+  }))
+ };
+}
+
+function exportProject(){
+ const blob=new Blob(
+  [JSON.stringify(exportData(),null,2)],
+  {type:'application/json'}
+ );
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement('a');
+ a.href=url;
+ a.download='browserforge-project.json';
+ a.click();
+ URL.revokeObjectURL(url);
+ log('Project exported.');
+}
+
+function importProject(data){
+ if(data.format!=='BrowserForge'||!Array.isArray(data.objects)){
+  throw new Error('Not a BrowserForge project');
+ }
+ objects.forEach(o=>scene.remove(o));
+ objects=[];
+ data.objects.forEach(o=>addObject(o.kind,o));
+ selectObject(objects[0]||null);
+ log('Project imported.');
+}
+
+function playMode(){
+ playing=!playing;
+ $('play').textContent=playing?'■ Stop':'▶ Play';
+ $('playInfo').style.display=playing?'block':'none';
+ $('help').textContent=playing?
+  'WASD / arrow keys to move · Space to jump':
+  'Create objects and select them to edit.';
+ player=objects.find(o=>o.userData.kind==='car')||
+  objects.find(o=>o.userData.kind==='cube')||objects[0];
+ log(playing?'Play mode started.':'Play mode stopped.');
+}
+
+function init(){
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color('#101a2a');
+ scene.fog=new THREE.Fog('#101a2a',35,85);
+
+ camera=new THREE.PerspectiveCamera(55,1,.1,200);
+
+ renderer=new THREE.WebGLRenderer({
+  antialias:false,
+  powerPreference:'low-power'
+ });
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+ renderer.shadowMap.enabled=false;
+ viewport.prepend(renderer.domElement);
+
+ scene.add(new THREE.HemisphereLight(0xc9e1ff,0x354052,2));
+
+ const sun=new THREE.DirectionalLight(0xffffff,2);
+ sun.position.set(7,12,5);
+ scene.add(sun);
+
+ scene.add(new THREE.GridHelper(40,40,0x425570,0x27364a));
+
+ addObject('ground',{
+  name:'Ground',
+  position:[0,-.12,0],
+  scale:[20,1,20]
+ });
+ addObject('cube',{name:'Starter Cube',position:[0,.7,0]});
+
+ resize();
+ window.addEventListener('resize',resize);
+ animate();
+}
+
+function resize(){
+ if(!renderer)return;
+ const w=viewport.clientWidth;
+ const h=viewport.clientHeight;
+ renderer.setSize(w,h,false);
+ camera.aspect=w/Math.max(h,1);
+ camera.updateProjectionMatrix();
+}
+
+function animate(){
+ requestAnimationFrame(animate);
+
+ if(playing&&player){
+  const speed=.10;
+  if(keys.KeyW||keys.ArrowUp)player.position.z-=speed;
+  if(keys.KeyS||keys.ArrowDown)player.position.z+=speed;
+  if(keys.KeyA||keys.ArrowLeft)player.position.x-=speed;
+  if(keys.KeyD||keys.ArrowRight)player.position.x+=speed;
+
+  if(keys.Space&&player.position.y<2)player.position.y+=.09;
+  else if(player.position.y>.7)player.position.y-=.045;
+
+  camera.position.lerp(
+   new THREE.Vector3(
+    player.position.x+5,
+    player.position.y+4,
+    player.position.z+7
+   ),.06
+  );
+  camera.lookAt(player.position);
+ }else{
+  camera.position.set(
+   orbit.r*Math.sin(orbit.phi)*Math.sin(orbit.theta),
+   orbit.r*Math.cos(orbit.phi),
+   orbit.r*Math.sin(orbit.phi)*Math.cos(orbit.theta)
+  );
+  camera.lookAt(0,0,0);
+ }
+ renderer.render(scene,camera);
+}
+
+viewport.addEventListener('pointerdown',e=>{
+ if(playing)return;
+ orbit.down=true;
+ orbit.x=e.clientX;
+ orbit.y=e.clientY;
+ viewport.setPointerCapture(e.pointerId);
+});
+
+viewport.addEventListener('pointermove',e=>{
+ if(!orbit.down)return;
+ orbit.theta-=(e.clientX-orbit.x)*.008;
+ orbit.phi=Math.max(.15,Math.min(2.9,
+  orbit.phi+(e.clientY-orbit.y)*.008));
+ orbit.x=e.clientX;
+ orbit.y=e.clientY;
+});
+
+viewport.addEventListener('pointerup',()=>orbit.down=false);
+viewport.addEventListener('pointercancel',()=>orbit.down=false);
+viewport.addEventListener('wheel',e=>{
+ orbit.r=Math.max(3,Math.min(35,orbit.r+e.deltaY*.01));
+},{passive:true});
+
+window.addEventListener('keydown',e=>{
+ keys[e.code]=true;
+ if(playing&&['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
+ if(e.code==='Escape'&&playing)playMode();
+});
+window.addEventListener('keyup',e=>keys[e.code]=false);
+
+$('cube').onclick=()=>addObject('cube');
+$('sphere').onclick=()=>addObject('sphere');
+$('ground').onclick=()=>addObject('ground');
+$('tree').onclick=()=>addObject('tree');
+$('car').onclick=()=>addObject('car');
+$('light').onclick=()=>addObject('light');
+
+$('save').onclick=saveProject;
+$('export').onclick=exportProject;
+$('play').onclick=playMode;
+
+$('import').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ try{
+  importProject(JSON.parse(await file.text()));
+ }catch(error){
+  log('Import failed: '+error.message);
+ }
+ e.target.value='';
+};
+
+$('reset').onclick=()=>{
+ if(!confirm('Reset this scene?'))return;
+ objects.forEach(o=>scene.remove(o));
+ objects=[];
+ addObject('ground',{name:'Ground',position:[0,-.12,0],scale:[20,1,20]});
+ addObject('cube',{name:'Starter Cube'});
+ log('Scene reset.');
+};
+
+try{
+ init();
+ const saved=localStorage.getItem('browserforge-project');
+ if(saved)log('Previous browser save found.');
+}catch(error){
+ console.error(error);
+ log('Could not start WebGL. Check browser hardware acceleration.');
+}
+</script>
+</body>
+</html>
